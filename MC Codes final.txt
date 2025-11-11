@@ -1476,6 +1476,179 @@ END
 
 
  
+LCD PIC code
+#include <p18f4550.h>
+#include "vector_relocate.h"
+
+// Define LCD connections
+#define LCD_DATA PORTD
+#define rs PORTEbits.RE0
+#define rw PORTEbits.RE1
+#define en PORTEbits.RE2
+
+// --- Delay Function ---
+void msdelay(unsigned int t){
+    unsigned int i,j;
+    for(i=0;i<t;i++)
+        for(j=0;j<710;j++);   // ~1ms delay at 48MHz
+}
+
+// --- Command Function ---
+void LCD_cmd(unsigned char cmd){
+    LCD_DATA = cmd;
+    rs = 0;      // Command mode
+    rw = 0;      // Write
+    en = 1;
+    msdelay(2);
+    en = 0;
+}
+
+// --- Data Function ---
+void LCD_data(unsigned char data){
+    LCD_DATA = data;
+    rs = 1;      // Data mode
+    rw = 0;
+    en = 1;
+    msdelay(2);
+    en = 0;
+}
+
+// --- Initialize LCD ---
+void LCD_init(void){
+    LCD_cmd(0x38);  // 8-bit, 2-line, 5x7 matrix
+    LCD_cmd(0x01);  // Clear display
+    LCD_cmd(0x0E);  // Display ON, cursor ON
+    LCD_cmd(0x80);  // Start from first line
+}
+
+// --- Write String ---
+void LCD_write_string(const char *s){
+    while(*s) LCD_data(*s++);
+}
+
+// --- Main Program ---
+void main(void){
+    ADCON1 = 0x0F;    // All digital
+    TRISD = 0x00;     // PORTD as output (LCD data)
+    TRISE = 0x00;     // PORTE as output (control)
+    LCD_init();
+
+    LCD_write_string("PIC18F4550 LCD");
+    LCD_cmd(0xC0);            // Move to second line
+    LCD_write_string("Good Luck Viva!");
+
+    while(1);
+}
+
+
+
+
+Relay + LED + Buzzer (with two switches)
+
+#include <p18f4550.h>
+
+// ~1 ms delay at 48 MHz (tight enough for practicals)
+void msdelay(unsigned int t){ unsigned int i,j; for(i=0;i<t;i++) for(j=0;j<710;j++); }
+
+void main(void){
+    INTCON2bits.RBPU = 0;   // enable PORTB pull-ups (active low switches)
+    ADCON1 = 0x0F;          // all digital I/O
+
+    TRISBbits.TRISB0 = 1;   // SW0 (active low)
+    TRISBbits.TRISB1 = 1;   // SW1 (active low)
+    TRISD = 0x00;           // LEDs
+    TRISCbits.TRISC1 = 0;   // Relay
+    TRISCbits.TRISC2 = 0;   // Buzzer
+
+    PORTD = 0x00;
+    PORTCbits.RC1 = 0;      // relay off
+    PORTCbits.RC2 = 0;      // buzzer off
+
+    while(1){
+        if(PORTBbits.RB1 == 0){             // SW1 pressed → turn ON + right-chase
+            PORTCbits.RC1 = 1;              // relay ON
+            PORTCbits.RC2 = 1;              // buzzer ON
+            PORTD = 0x80; msdelay(80);
+            for(unsigned char i=0;i<8;i++){ PORTD >>= 1; msdelay(80); }
+        } else if(PORTBbits.RB0 == 0){      // SW0 pressed → turn everything OFF
+            PORTCbits.RC1 = 0;              // relay OFF
+            PORTCbits.RC2 = 0;              // buzzer OFF
+            PORTD = 0x00; msdelay(80);
+        } else {                            // idle: alternate blink
+            PORTD = 0xF0; msdelay(120);
+            PORTD = 0x0F; msdelay(120);
+        }
+    }
+}
+
+
+
+
+
+ADC
+#include <p18f4550.h>
+
+// ---------- tiny delays ----------
+void msdelay(unsigned int t){ unsigned int i,j; for(i=0;i<t;i++) for(j=0;j<710;j++); }
+
+// ---------- LCD pins (8-bit on PORTD) ----------
+#define LCD_DATA PORTD
+#define rs PORTEbits.RE0
+#define rw PORTEbits.RE1
+#define en PORTEbits.RE2
+
+void LCD_cmd(unsigned char c){ LCD_DATA=c; rs=0; rw=0; en=1; msdelay(2); en=0; }
+void LCD_data(unsigned char d){ LCD_DATA=d; rs=1; rw=0; en=1; msdelay(2); en=0; }
+void LCD_init(void){
+    LCD_cmd(0x38); msdelay(2);   // 8-bit, 2-line
+    LCD_cmd(0x01); msdelay(2);   // clear
+    LCD_cmd(0x0E); msdelay(2);   // display ON, cursor ON
+    LCD_cmd(0x80); msdelay(2);   // line 1 start
+}
+void LCD_print(const char* s){ while(*s) LCD_data(*s++); }
+
+// ---------- main ----------
+void main(void){
+    // I/O + LCD
+    ADCON1 = 0x0C;         // AN0 analog, others digital (Vref = Vdd/Vss)
+    TRISD  = 0x00;         // LCD data
+    TRISE  = 0x00;         // LCD control
+    LCD_init();
+
+    // ADC config: Right-justified, Fosc/64, TACQ per safe default
+    ADCON2 = 0x8E;         // ADFM=1, ACQT=010, ADCS=110
+    ADCON0 = 0x01;         // ADC on, CH=AN0 (bits CHS3..0=0000)
+    
+    LCD_print("ADC Value:");
+    LCD_cmd(0xC0);         // go to line 2
+
+    while(1){
+        unsigned int v;
+        char d[4];
+
+        ADCON0bits.GO = 1;             // start
+        while(ADCON0bits.GO);          // wait
+        v = ((unsigned int)ADRESH<<8) | ADRESL;   // 0..1023
+
+        // split to 4 ASCII digits
+        d[0] = (v/1000)%10 + '0';
+        d[1] = (v/100)%10  + '0';
+        d[2] = (v/10)%10   + '0';
+        d[3] = (v%10)      + '0';
+
+        // print "XXXX  " on line 2
+        LCD_cmd(0xC0);
+        LCD_data(d[0]); LCD_data(d[1]); LCD_data(d[2]); LCD_data(d[3]);
+        LCD_print("   ");
+
+        msdelay(200);
+    }
+}
+
+
+
+
+
 
 
 
